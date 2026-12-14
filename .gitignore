@@ -1,5 +1,6 @@
 node_modules/
-/reports/
-.cache/
-.DS_Store
 .chrome-scan-profile/
+reports/
+dist/
+pagetesting.zip
+.DS_Store

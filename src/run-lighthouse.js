@@ -178,44 +178,144 @@ async function runAudit({ url, port, preset, blockUrls, disableStorageReset = fa
 
 const CART_PAGES = new Set(['cart', 'checkout']);
 
-async function ensureItemInCart({ port, pdpUrl }) {
+async function selectFirstVariant(page, kind) {
+  return page.evaluate((variantKind) => {
+    const isVisible = (el) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return false;
+      const style = window.getComputedStyle(el);
+      return style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0';
+    };
+    const isDisabled = (el) => {
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return true;
+      const cls = String(el.className || '').toLowerCase();
+      return /\b(disabled|out[-_]?of[-_]?stock|sold[-_]?out|unavailable|oos)\b/.test(cls);
+    };
+    const isSelected = (el) => {
+      if (el.checked) return true;
+      if (el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-selected') === 'true') {
+        return true;
+      }
+      const cls = String(el.className || '').toLowerCase();
+      return /\b(selected|active|checked)\b/.test(cls);
+    };
+
+    const containerSelectors = variantKind === 'color'
+      ? [
+          '[class*="color" i]', '[class*="colour" i]', '[class*="swatch" i]',
+          '[id*="color" i]', '[id*="colour" i]', '[id*="swatch" i]',
+          '[data-testid*="color" i]', '[data-testid*="swatch" i]',
+        ]
+      : [
+          '[class*="size" i]', '[id*="size" i]', '[data-testid*="size" i]',
+          '[aria-label*="size" i]',
+        ];
+
+    const ignoreText = variantKind === 'size'
+      ? /size\s*(guide|chart|info|help)|جدول\s*المقاسات/i
+      : /add\s*to\s*(basket|cart|bag)|buy\s*now|wishlist|favou?rite/i;
+
+    const containers = [...document.querySelectorAll(containerSelectors.join(','))];
+
+    // Handle native <select> dropdowns first (e.g. size/color dropdown)
+    for (const container of containers) {
+      const select = container.tagName === 'SELECT' ? container : container.querySelector('select');
+      if (!select || !isVisible(select) || isDisabled(select)) continue;
+      const opts = [...select.options].filter((o) => o.value && !o.disabled && !/select|choose|اختر/i.test(o.textContent || ''));
+      if (opts.length > 0) {
+        select.value = opts[0].value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        return (opts[0].textContent || opts[0].value).trim();
+      }
+    }
+
+    // Collect interactive options inside matching containers
+    const seen = new Set();
+    const candidates = [];
+    for (const container of containers) {
+      const els = container.querySelectorAll('button, a, [role="radio"], [role="option"], input[type="radio"], label, li');
+      for (const el of els) {
+        if (seen.has(el)) continue;
+        seen.add(el);
+        if (!isVisible(el) || isDisabled(el)) continue;
+        const text = (el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+        if (text && ignoreText.test(text)) continue;
+        // Skip large wrapper <li> elements that contain other interactive elements
+        if (el.tagName === 'LI' && el.querySelector('button, a, input, label')) continue;
+        candidates.push({ el, text });
+      }
+    }
+
+    if (candidates.length === 0) return null;
+    const already = candidates.find((c) => isSelected(c.el));
+    if (already) return `${already.text || variantKind} (already selected)`;
+
+    const first = candidates[0];
+    first.el.scrollIntoView({ block: 'center' });
+    first.el.click();
+    return first.text || first.el.getAttribute('data-value') || variantKind;
+  }, kind);
+}
+
+async function ensureItemInCart({ port, pdpUrls }) {
+  const urls = Array.isArray(pdpUrls) ? pdpUrls : [pdpUrls];
   const puppeteer = await import('puppeteer');
   const browser = await puppeteer.default.connect({ browserURL: `http://127.0.0.1:${port}` });
   let page;
+  let addedCount = 0;
   try {
     page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 800 });
-    await page.goto(pdpUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await sleep(3000);
 
-    // Find and click the visible "Add to Basket / Cart / Bag" button
-    const clicked = await page.evaluate(() => {
-      const patterns = [/add\s*to\s*basket/i, /add\s*to\s*cart/i, /add\s*to\s*bag/i, /أضف\s*إلى\s*السلة/];
-      const candidates = [...document.querySelectorAll('button, a, [role="button"]')];
-      for (const el of candidates) {
-        const text = (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim();
-        if (!text) continue;
-        if (!patterns.some((re) => re.test(text))) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.width === 0 || rect.height === 0) continue;
-        if (el.disabled) continue;
-        el.scrollIntoView({ block: 'center' });
-        el.click();
-        return text;
+    for (const pdpUrl of urls) {
+      try {
+        await page.goto(pdpUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+        await sleep(3000);
+
+        // Select 1st available color variant if present
+        const pickedColor = await selectFirstVariant(page, 'color');
+        if (pickedColor) {
+          console.log(`  ↳ Selected color: "${pickedColor}"`);
+          await sleep(1000);
+        }
+
+        // Select 1st available size variant if present
+        const pickedSize = await selectFirstVariant(page, 'size');
+        if (pickedSize) {
+          console.log(`  ↳ Selected size: "${pickedSize}"`);
+          await sleep(1000);
+        }
+
+        // Find and click the visible "Add to Basket / Cart / Bag" button
+        const clicked = await page.evaluate(() => {
+          const patterns = [/add\s*to\s*basket/i, /add\s*to\s*cart/i, /add\s*to\s*bag/i, /أضف\s*إلى\s*السلة/];
+          const candidates = [...document.querySelectorAll('button, a, [role="button"]')];
+          for (const el of candidates) {
+            const text = (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim();
+            if (!text) continue;
+            if (!patterns.some((re) => re.test(text))) continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) continue;
+            if (el.disabled) continue;
+            el.scrollIntoView({ block: 'center' });
+            el.click();
+            return text;
+          }
+          return null;
+        });
+
+        if (clicked) {
+          addedCount += 1;
+          console.log(`  ↳ Added item to basket via "${clicked}" on ${pdpUrl}`);
+          await sleep(3500);
+        } else {
+          console.log(`  ↳ Warning: could not find "Add to Basket" button on ${pdpUrl}`);
+        }
+      } catch (err) {
+        console.log(`  ↳ Warning: add-to-basket failed on ${pdpUrl}: ${err.message}`);
       }
-      return null;
-    });
-
-    if (clicked) {
-      console.log(`  ↳ Added item to basket via "${clicked}" on ${pdpUrl}`);
-      await sleep(3500);
-      return true;
     }
-    console.log(`  ↳ Warning: could not find "Add to Basket" button on ${pdpUrl}`);
-    return false;
-  } catch (err) {
-    console.log(`  ↳ Warning: add-to-basket failed on ${pdpUrl}: ${err.message}`);
-    return false;
+    return addedCount > 0;
   } finally {
     if (page) await page.close().catch(() => {});
     await browser.disconnect();
@@ -326,11 +426,11 @@ async function main() {
 
   const avg = (arr) => Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
 
-  // Map brand+language -> PDP URL so cart & checkout can auto-add an item
+  // Map brand+language -> PDP URL(s) so cart & checkout can auto-add item(s)
   const pdpByBrandLang = new Map();
   for (const s of allSites) {
     if (s.page.toLowerCase() === 'pdp') {
-      pdpByBrandLang.set(`${s.name.toLowerCase()}:${s.language.toLowerCase()}`, s.url);
+      pdpByBrandLang.set(`${s.name.toLowerCase()}:${s.language.toLowerCase()}`, s.urls ?? [s.url]);
     }
   }
   const cartReady = new Set();
@@ -347,9 +447,9 @@ async function main() {
       if (isCartFlow) {
         const key = `${site.name.toLowerCase()}:${site.language.toLowerCase()}`;
         if (!cartReady.has(key)) {
-          const pdpUrl = pdpByBrandLang.get(key);
-          if (pdpUrl) {
-            await ensureItemInCart({ port: chrome.port, pdpUrl });
+          const pdpUrls = pdpByBrandLang.get(key);
+          if (pdpUrls?.length) {
+            await ensureItemInCart({ port: chrome.port, pdpUrls });
           }
           cartReady.add(key);
         }
