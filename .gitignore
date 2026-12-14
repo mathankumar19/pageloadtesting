@@ -1,5 +1,5 @@
 node_modules/
 .chrome-scan-profile/
-reports/
+/reports/
 pagetesting.zip
 .DS_Store
