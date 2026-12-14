@@ -5,97 +5,191 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Run scan · Lighthouse</title>
 <style>
-  :root { color-scheme: light dark; }
-  body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 32px; max-width: 1000px; }
-  h1 { margin: 0 0 4px; font-size: 22px; }
-  .nav { color: #666; margin-bottom: 24px; font-size: 13px; }
-  .nav a { color: #0366d6; text-decoration: none; }
-  .nav a:hover { text-decoration: underline; }
-  .nav .sep { color: #ccc; margin: 0 8px; }
-  section.filter { border: 1px solid #e4e4e7; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; }
-  section.filter h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: #555; display: flex; justify-content: space-between; align-items: center; }
-  .quicklinks { font-weight: 400; font-size: 12px; text-transform: none; letter-spacing: 0; }
-  .quicklinks a { color: #0366d6; text-decoration: none; margin-left: 8px; }
-  .quicklinks a:hover { text-decoration: underline; }
-  .checkboxes { display: flex; flex-wrap: wrap; gap: 6px 10px; }
-  .checkboxes label { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #d4d4d8; border-radius: 6px; cursor: pointer; user-select: none; font-size: 13px; }
-  .checkboxes label.on { background: #eff6ff; border-color: #93c5fd; }
-  .checkboxes input { margin: 0; }
-  .estimate { display: flex; justify-content: space-between; align-items: baseline; padding: 12px 16px; background: #f6f8fa; border-radius: 8px; margin-bottom: 16px; font-size: 13px; }
-  .estimate b { font-size: 15px; }
-  .estimate .warn { color: #b26a00; }
-  .estimate .bad { color: #c62828; }
-  button#run { background: #0366d6; color: #fff; border: 0; border-radius: 6px; padding: 10px 20px; font-size: 14px; font-weight: 600; cursor: pointer; }
-  button#run:hover:not(:disabled) { background: #0357b8; }
-  button#run:disabled { background: #a4a4a4; cursor: not-allowed; }
-  #status { margin-top: 16px; font-size: 13px; color: #666; }
-  #status.err { color: #c62828; }
-  #status.ok { color: #0a7c2f; }
-  pre#log { background: #0e0e10; color: #e6e6e6; border-radius: 8px; padding: 16px; margin-top: 12px; max-height: 480px; overflow: auto; font: 12px/1.5 ui-monospace, "SF Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
-  pre#log:empty { display: none; }
-  a#openDash { display: inline-block; margin-top: 12px; padding: 8px 16px; background: #0a7c2f; color: #fff; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 13px; }
-  a#openDash:hover { background: #086a28; }
-  a#openDash[hidden] { display: none; }
-  @media (prefers-color-scheme: dark) {
-    body { background: #0e0e10; color: #e6e6e6; }
-    .nav, section.filter h3, #status { color: #999; }
-    .nav .sep { color: #444; }
-    .nav a, .quicklinks a { color: #6cb6ff; }
-    section.filter { border-color: #2a2a2e; }
-    .checkboxes label { border-color: #2a2a2e; }
-    .checkboxes label.on { background: #17293a; border-color: #2b5c95; }
-    .estimate { background: #1a1a1d; }
-    .estimate .warn { color: #f0b850; }
-    .estimate .bad { color: #ff6b6b; }
-    pre#log { background: #000; }
-    #status.err { color: #ff6b6b; }
-    #status.ok { color: #4cd07d; }
+  :root {
+    color-scheme: light dark;
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --surface-subtle: #f1f5f9;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #94a3b8;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --accent-border: #93c5fd;
+    --good-fg: #047857;
+    --good-bg: #059669;
+    --warn-fg: #b45309;
+    --bad-fg: #be123c;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --radius: 12px;
   }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #09090b;
+      --surface: #121216;
+      --surface-subtle: #18181d;
+      --border: #27272f;
+      --border-strong: #3a3a45;
+      --text: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --accent: #3b82f6;
+      --accent-hover: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --accent-border: rgba(59, 130, 246, 0.45);
+      --good-fg: #34d399;
+      --good-bg: #10b981;
+      --warn-fg: #fbbf24;
+      --bad-fg: #fb7185;
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  .container { max-width: 1040px; margin: 0 auto; padding: 24px 28px 48px; }
+  .topbar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 16px; margin-bottom: 24px; padding-bottom: 18px; border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-icon {
+    width: 36px; height: 36px; border-radius: 10px;
+    background: linear-gradient(135deg, #2563eb, #7c3aed);
+    color: #fff; display: inline-flex; align-items: center; justify-content: center;
+    font-size: 18px; box-shadow: var(--shadow-sm); flex-shrink: 0;
+  }
+  .brand h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+  .brand .subtitle { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
+  .nav {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: var(--surface-subtle); padding: 4px; border-radius: 10px; border: 1px solid var(--border);
+  }
+  .nav a, .nav .active {
+    padding: 6px 12px; border-radius: 7px; font-size: 13px; font-weight: 500;
+    text-decoration: none; color: var(--text-secondary); transition: background 0.15s, color 0.15s;
+  }
+  .nav a:hover { color: var(--text); background: rgba(127, 127, 127, 0.08); }
+  .nav .active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+  section.filter {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 16px 18px; margin-bottom: 14px; box-shadow: var(--shadow-sm);
+  }
+  section.filter h3 {
+    margin: 0 0 12px; font-size: 12px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.05em; color: var(--text-secondary);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .quicklinks { font-weight: 500; font-size: 12px; text-transform: none; letter-spacing: 0; }
+  .quicklinks a { color: var(--accent); text-decoration: none; margin-left: 10px; }
+  .quicklinks a:hover { text-decoration: underline; }
+  .checkboxes { display: flex; flex-wrap: wrap; gap: 8px; }
+  .checkboxes label {
+    display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px;
+    border: 1px solid var(--border-strong); border-radius: 999px; cursor: pointer;
+    user-select: none; font-size: 13px; font-weight: 500; color: var(--text-secondary);
+    background: var(--surface); transition: all 0.15s;
+  }
+  .checkboxes label:hover { border-color: var(--accent); color: var(--text); }
+  .checkboxes label.on {
+    background: var(--accent-soft); border-color: var(--accent-border);
+    color: var(--accent); font-weight: 600;
+  }
+  .checkboxes input { margin: 0; accent-color: var(--accent); }
+  .estimate {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 16px 18px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); margin-bottom: 18px; font-size: 13.5px; box-shadow: var(--shadow-sm);
+  }
+  .estimate b { font-size: 16px; color: var(--text); }
+  .estimate .warn { color: var(--warn-fg); }
+  .estimate .bad { color: var(--bad-fg); }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  button#run {
+    background: var(--accent); color: #fff; border: 0; border-radius: 9px;
+    padding: 10px 22px; font-size: 14px; font-weight: 600; cursor: pointer;
+    box-shadow: var(--shadow-sm); transition: background 0.15s, transform 0.1s;
+  }
+  button#run:hover:not(:disabled) { background: var(--accent-hover); }
+  button#run:active:not(:disabled) { transform: translateY(1px); }
+  button#run:disabled { background: var(--border-strong); color: var(--text-muted); cursor: not-allowed; box-shadow: none; }
+  #status { margin-top: 14px; font-size: 13px; color: var(--text-secondary); font-weight: 500; }
+  #status.err { color: var(--bad-fg); }
+  #status.ok { color: var(--good-fg); }
+  pre#log {
+    background: #0b0d12; color: #e2e8f0; border: 1px solid #1e293b; border-radius: var(--radius);
+    padding: 16px; margin-top: 14px; max-height: 480px; overflow: auto;
+    font: 12px/1.6 ui-monospace, "SF Mono", Consolas, monospace;
+    white-space: pre-wrap; word-break: break-word; box-shadow: var(--shadow-sm);
+  }
+  pre#log:empty { display: none; }
+  a#openDash {
+    display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px;
+    background: var(--good-bg); color: #fff; border-radius: 9px;
+    text-decoration: none; font-weight: 600; font-size: 13.5px; box-shadow: var(--shadow-sm);
+  }
+  a#openDash:hover { opacity: 0.92; }
+  a#openDash[hidden] { display: none; }
 </style>
 </head>
 <body>
-  <h1>Run a Lighthouse scan</h1>
-  <div class="nav" id="topnav">
-    <b>Control</b>
-    <span class="sep">·</span><a href="/history.html">All runs <span id="navRunCount"></span></a>
-    <span class="sep">·</span><a href="/">Latest</a>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">⚡</div>
+        <div>
+          <h1>Run a Lighthouse scan</h1>
+          <div class="subtitle">Select brands, pages, languages &amp; presets to audit</div>
+        </div>
+      </div>
+      <nav class="nav" id="topnav">
+        <a href="/">Latest</a>
+        <a href="/history.html">All runs <span id="navRunCount"></span></a>
+        <span class="active">Control</span>
+      </nav>
+    </header>
+
+    <section class="filter">
+      <h3>Brands <span class="quicklinks"><a href="#" data-all="brand">All</a><a href="#" data-none="brand">None</a></span></h3>
+      <div class="checkboxes" id="brands"></div>
+    </section>
+
+    <section class="filter">
+      <h3>Pages <span class="quicklinks"><a href="#" data-all="page">All</a><a href="#" data-none="page">None</a></span></h3>
+      <div class="checkboxes" id="pages"></div>
+    </section>
+
+    <section class="filter">
+      <h3>Languages <span class="quicklinks"><a href="#" data-all="lang">All</a><a href="#" data-none="lang">None</a></span></h3>
+      <div class="checkboxes" id="languages"></div>
+    </section>
+
+    <section class="filter">
+      <h3>Presets <span class="quicklinks"><a href="#" data-all="preset">All</a></span></h3>
+      <div class="checkboxes" id="presets"></div>
+    </section>
+
+    <div class="estimate">
+      <div>Selected: <b id="auditCount">—</b> audits &nbsp;<span id="breakdown" style="color:var(--text-secondary)"></span></div>
+      <div>Estimated: <b id="timeEst">—</b></div>
+    </div>
+
+    <div class="actions">
+      <button id="run" disabled>Start scan</button>
+      <a id="openDash" href="/" hidden>Open updated dashboard →</a>
+    </div>
+    <div id="others" style="margin-top:12px;font-size:12.5px;color:var(--text-secondary);" hidden></div>
+    <div id="status"></div>
+    <pre id="log"></pre>
   </div>
-
-  <section class="filter">
-    <h3>Brands <span class="quicklinks"><a href="#" data-all="brand">All</a><a href="#" data-none="brand">None</a></span></h3>
-    <div class="checkboxes" id="brands"></div>
-  </section>
-
-  <section class="filter">
-    <h3>Pages <span class="quicklinks"><a href="#" data-all="page">All</a><a href="#" data-none="page">None</a></span></h3>
-    <div class="checkboxes" id="pages"></div>
-  </section>
-
-  <section class="filter">
-    <h3>Languages <span class="quicklinks"><a href="#" data-all="lang">All</a><a href="#" data-none="lang">None</a></span></h3>
-    <div class="checkboxes" id="languages"></div>
-  </section>
-
-  <section class="filter">
-    <h3>Territories <span class="quicklinks"><a href="#" data-all="territory">All</a><a href="#" data-none="territory">None</a></span></h3>
-    <div class="checkboxes" id="territories"></div>
-  </section>
-
-  <section class="filter">
-    <h3>Presets <span class="quicklinks"><a href="#" data-all="preset">All</a></span></h3>
-    <div class="checkboxes" id="presets"></div>
-  </section>
-
-  <div class="estimate">
-    <div>Selected: <b id="auditCount">—</b> audits &nbsp;<span id="breakdown"></span></div>
-    <div>Estimated: <b id="timeEst">—</b></div>
-  </div>
-
-  <button id="run" disabled>Start scan</button>
-  <div id="others" style="margin-top:12px;font-size:12px;color:#666;" hidden></div>
-  <div id="status"></div>
-  <pre id="log"></pre>
-  <a id="openDash" href="/" hidden>Open updated dashboard →</a>
 
 <script>
 (async () => {
@@ -124,7 +218,6 @@
   const brands    = [...new Set(sites.map(s => s.name))];
   const pages     = [...new Set(sites.map(s => s.page))];
   const languages = [...new Set(sites.map(s => s.language))];
-  const territories = [...new Set(sites.map(s => s.territory).filter(t => t != null))];
 
   function makeBoxes(container, values, group) {
     for (const v of values) {
@@ -138,7 +231,6 @@
   makeBoxes(document.getElementById('brands'),    brands,    'brand');
   makeBoxes(document.getElementById('pages'),     pages,     'page');
   makeBoxes(document.getElementById('languages'), languages, 'lang');
-  makeBoxes(document.getElementById('territories'), territories, 'territory');
   makeBoxes(document.getElementById('presets'),   availablePresets, 'preset');
 
   function selectedValues(group) {
@@ -154,19 +246,13 @@
     const b = selectedValues('brand');
     const p = selectedValues('page');
     const lg = selectedValues('lang');
-    const tr = selectedValues('territory');
     const pr = selectedValues('preset');
-    const bSet = new Set(b), pSet = new Set(p), lgSet = new Set(lg), trSet = new Set(tr);
-    const filtered = sites.filter(s =>
-      bSet.has(s.name) &&
-      pSet.has(s.page) &&
-      lgSet.has(s.language) &&
-      (s.territory == null || trSet.has(s.territory))
-    );
+    const bSet = new Set(b), pSet = new Set(p), lgSet = new Set(lg);
+    const filtered = sites.filter(s => bSet.has(s.name) && pSet.has(s.page) && lgSet.has(s.language));
     const audits = filtered.length * pr.length;
     document.getElementById('auditCount').textContent = audits;
     document.getElementById('breakdown').textContent =
-      `(${b.length} brand${b.length===1?'':'s'} × ${p.length} page${p.length===1?'':'s'} × ${lg.length} lang${lg.length===1?'':'s'} × ${tr.length} territor${tr.length===1?'y':'ies'} × ${pr.length} preset${pr.length===1?'':'s'})`;
+      `(${b.length} brand${b.length===1?'':'s'} × ${p.length} page${p.length===1?'':'s'} × ${lg.length} lang${lg.length===1?'':'s'} × ${pr.length} preset${pr.length===1?'':'s'})`;
     const totalSecs = audits > 0 ? audits * AUDIT_SECS + (audits - 1) * DELAY_SECS : 0;
     document.getElementById('timeEst').textContent =
       audits === 0 ? '—' : totalSecs < 90 ? `~${Math.round(totalSecs)}s` : `~${Math.round(totalSecs / 60)} min`;
@@ -207,17 +293,15 @@
 
   async function startRun() {
     const filters = {
-      brands:      selectedValues('brand'),
-      pages:       selectedValues('page'),
-      languages:   selectedValues('lang'),
-      territories: selectedValues('territory'),
-      presets:     selectedValues('preset'),
+      brands:    selectedValues('brand'),
+      pages:     selectedValues('page'),
+      languages: selectedValues('lang'),
+      presets:   selectedValues('preset'),
     };
-    if (filters.brands.length === brands.length)              filters.brands      = [];
-    if (filters.pages.length === pages.length)                filters.pages       = [];
-    if (filters.languages.length === languages.length)        filters.languages   = [];
-    if (filters.territories.length === territories.length)    filters.territories = [];
-    if (filters.presets.length === availablePresets.length)   filters.presets     = [];
+    if (filters.brands.length === brands.length)          filters.brands    = [];
+    if (filters.pages.length === pages.length)            filters.pages     = [];
+    if (filters.languages.length === languages.length)    filters.languages = [];
+    if (filters.presets.length === availablePresets.length) filters.presets = [];
 
     logEl.textContent = '';
     logLineCount = 0;

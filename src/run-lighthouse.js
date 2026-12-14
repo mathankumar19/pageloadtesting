@@ -1,4 +1,4 @@
-import { writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir, access } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,19 +10,19 @@ import { loadSites } from './load-sites.js';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const DESKTOP_UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const MOBILE_UA =
-  'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
-
+// Mobile uses Lighthouse's own defaults (same as Chrome DevTools): Moto G Power,
+// Slow 4G simulated throttling, 45s load timeout. Desktop uses the official
+// desktop config. Do not override the user agent — a stale UA makes the site
+// serve different HTML than the Chrome you compare against.
 const PRESETS = [
-  { name: 'mobile',  config: undefined,     userAgent: MOBILE_UA },
-  { name: 'desktop', config: desktopConfig, userAgent: DESKTOP_UA },
+  { name: 'mobile',  config: undefined },
+  { name: 'desktop', config: desktopConfig },
 ];
 
 const DELAY_BETWEEN_AUDITS_MS = Number(process.env.AUDIT_DELAY_MS ?? 12000);
 const RETRY_ATTEMPTS = Number(process.env.AUDIT_RETRIES ?? 1);
 const RETRY_BACKOFF_MS = Number(process.env.AUDIT_RETRY_BACKOFF_MS ?? 30000);
+const AUDIT_RUNS = Math.max(1, Number(process.env.AUDIT_RUNS ?? 1));
 
 function timestamp() {
   const d = new Date();
@@ -40,6 +40,12 @@ function sleep(ms) {
 }
 
 async function resolveChromePath() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  try {
+    await access(macChrome);
+    return macChrome;
+  } catch {}
   try {
     const puppeteer = await import('puppeteer');
     return puppeteer.default.executablePath();
@@ -61,15 +67,14 @@ function filterSitesByNames(sites, requestedNames) {
 }
 
 const KNOWN_BOOL_FLAGS = new Set(['--mobile', '--desktop']);
-const KNOWN_VALUE_FLAGS = new Set(['--page', '--lang', '--territory']);
+const KNOWN_VALUE_FLAGS = new Set(['--page', '--lang']);
 
 function parseCliArgs(argv) {
   const brands = [];
   const presetFlags = new Set();
   const pageFilters = new Set();
   const langFilters = new Set();
-  const territoryFilters = new Set();
-  const valueTargets = { '--page': pageFilters, '--lang': langFilters, '--territory': territoryFilters };
+  const valueTargets = { '--page': pageFilters, '--lang': langFilters };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) {
@@ -97,10 +102,10 @@ function parseCliArgs(argv) {
         if (trimmed) target.add(trimmed.toLowerCase());
       }
     } else {
-      throw new Error(`Unknown flag: ${flagName}. Known flags: --mobile, --desktop, --page, --lang, --territory`);
+      throw new Error(`Unknown flag: ${flagName}. Known flags: --mobile, --desktop, --page, --lang`);
     }
   }
-  return { brands, presetFlags, pageFilters, langFilters, territoryFilters };
+  return { brands, presetFlags, pageFilters, langFilters };
 }
 
 function filterPresets(presets, presetFlags) {
@@ -130,70 +135,101 @@ function filterSitesByLanguages(sites, langFilters) {
   return sites.filter((s) => langFilters.has(s.language.toLowerCase()));
 }
 
-function filterSitesByTerritories(sites, territoryFilters) {
-  if (territoryFilters.size === 0) return sites;
-  const available = new Set(
-    sites.map((s) => (s.territory == null ? null : s.territory.toLowerCase())).filter((t) => t != null)
-  );
-  const unknown = [...territoryFilters].filter((t) => !available.has(t));
-  if (unknown.length) {
-    const availList = [...available].sort().join(', ');
-    throw new Error(`Unknown territory(s): ${unknown.join(', ')}. Available: ${availList}`);
-  }
-  return sites.filter((s) => s.territory != null && territoryFilters.has(s.territory.toLowerCase()));
-}
+// Chrome DevTools audits a real window. Match that locally. On CI (Netlify)
+// there is no display, so stay headless unless AUDIT_HEADLESS is set explicitly.
+const HEADLESS = process.env.AUDIT_HEADLESS != null
+  ? process.env.AUDIT_HEADLESS !== '0'
+  : Boolean(process.env.CI || process.env.NETLIFY);
 
-async function launchChrome(chromePath, preset) {
+// Default is a fresh profile per audit: it completes reliably. The persistent
+// profile (AUDIT_PROFILE=1) hung in headless runs and is opt-in only.
+const PROFILE_DIR = join(projectRoot, '.chrome-scan-profile');
+const USE_PROFILE = process.env.AUDIT_PROFILE === '1';
+
+async function launchChrome(chromePath) {
   return chromeLauncher.launch({
     chromePath,
+    userDataDir: USE_PROFILE ? PROFILE_DIR : undefined,
+    // DevTools Lighthouse runs in a normal Chrome window. Headless is the
+    // default here so a long scan does not steal the screen; set
+    // AUDIT_HEADLESS=0 for a headed run that matches DevTools more closely.
+    // --ignore-certificate-errors is only so local HTTPS (self-signed) loads.
     chromeFlags: [
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-gpu',
-      '--disable-dev-shm-usage',
-      '--disable-blink-features=AutomationControlled',
-      '--disable-features=IsolateOrigins,site-per-process',
-      '--no-first-run',
-      '--no-default-browser-check',
-      `--user-agent=${preset.userAgent}`,
-      '--lang=en-US',
-      '--accept-lang=en-US,en;q=0.9',
+      ...(HEADLESS ? ['--headless=new'] : []),
+      '--ignore-certificate-errors',
     ],
   });
 }
 
-async function runAudit({ url, port, preset }) {
+async function runAudit({ url, port, preset, blockUrls, disableStorageReset = false }) {
   const options = {
     logLevel: 'error',
     output: 'html',
     port,
-    emulatedUserAgent: preset.userAgent,
-    extraHeaders: {
-      'Accept-Language': 'en-US,en;q=0.9',
-    },
+    ...(disableStorageReset ? { disableStorageReset: true } : {}),
+    // Per-site request blocking (sites.json `blockUrls`), e.g. to keep a
+    // third-party promo banner out of the measured page.
+    ...(blockUrls?.length ? { blockedUrlPatterns: blockUrls } : {}),
   };
   const result = await lighthouse(url, options, preset.config);
   if (!result) throw new Error('Lighthouse returned no result');
   return result;
 }
 
-async function auditWithFreshChrome({ url, preset, chromePath }) {
-  const chrome = await launchChrome(chromePath, preset);
+const CART_PAGES = new Set(['cart', 'checkout']);
+
+async function ensureItemInCart({ port, pdpUrl }) {
+  const puppeteer = await import('puppeteer');
+  const browser = await puppeteer.default.connect({ browserURL: `http://127.0.0.1:${port}` });
+  let page;
   try {
-    return await runAudit({ url, port: chrome.port, preset });
+    page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 800 });
+    await page.goto(pdpUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await sleep(3000);
+
+    // Find and click the visible "Add to Basket / Cart / Bag" button
+    const clicked = await page.evaluate(() => {
+      const patterns = [/add\s*to\s*basket/i, /add\s*to\s*cart/i, /add\s*to\s*bag/i, /أضف\s*إلى\s*السلة/];
+      const candidates = [...document.querySelectorAll('button, a, [role="button"]')];
+      for (const el of candidates) {
+        const text = (el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim();
+        if (!text) continue;
+        if (!patterns.some((re) => re.test(text))) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (el.disabled) continue;
+        el.scrollIntoView({ block: 'center' });
+        el.click();
+        return text;
+      }
+      return null;
+    });
+
+    if (clicked) {
+      console.log(`  ↳ Added item to basket via "${clicked}" on ${pdpUrl}`);
+      await sleep(3500);
+      return true;
+    }
+    console.log(`  ↳ Warning: could not find "Add to Basket" button on ${pdpUrl}`);
+    return false;
+  } catch (err) {
+    console.log(`  ↳ Warning: add-to-basket failed on ${pdpUrl}: ${err.message}`);
+    return false;
   } finally {
-    await chrome.kill();
+    if (page) await page.close().catch(() => {});
+    await browser.disconnect();
   }
 }
 
-async function auditWithRetries({ site, preset, chromePath, label }) {
+async function auditWithRetries({ site, preset, port, label, disableStorageReset = false }) {
   let lastError = null;
   for (let attempt = 1; attempt <= RETRY_ATTEMPTS + 1; attempt++) {
     const suffix = attempt > 1 ? ` (retry ${attempt - 1}/${RETRY_ATTEMPTS})` : '';
     process.stdout.write(`${label}${suffix} ... `);
     const start = Date.now();
     try {
-      const result = await auditWithFreshChrome({ url: site.url, preset, chromePath });
+      const result = await runAudit({ url: site.url, port, preset, blockUrls: site.blockUrls, disableStorageReset });
       const cats = result.lhr.categories;
       const perf = Math.round((cats.performance?.score ?? 0) * 100);
       const secs = ((Date.now() - start) / 1000).toFixed(1);
@@ -225,13 +261,37 @@ async function auditWithRetries({ site, preset, chromePath, label }) {
   return { ok: false, error: lastError };
 }
 
+async function auditWithMedian({ site, preset, port, label, disableStorageReset = false }) {
+  if (AUDIT_RUNS === 1) {
+    return auditWithRetries({ site, preset, port, label, disableStorageReset });
+  }
+  const results = [];
+  let lastError = null;
+  for (let i = 1; i <= AUDIT_RUNS; i++) {
+    const outcome = await auditWithRetries({
+      site,
+      preset,
+      port,
+      label: `${label} [run ${i}/${AUDIT_RUNS}]`,
+      disableStorageReset,
+    });
+    if (outcome.ok) results.push(outcome.data);
+    else lastError = outcome.error;
+  }
+  if (results.length === 0) return { ok: false, error: lastError };
+  results.sort((a, b) => a.perf - b.perf);
+  const median = results[Math.floor(results.length / 2)];
+  const scores = results.map((r) => r.perf).join(', ');
+  console.log(`  ↳ median of [${scores}] → perf ${median.perf}`);
+  return { ok: true, data: median };
+}
+
 async function main() {
-  const { brands, presetFlags, pageFilters, langFilters, territoryFilters } = parseCliArgs(process.argv.slice(2));
+  const { brands, presetFlags, pageFilters, langFilters } = parseCliArgs(process.argv.slice(2));
   const allSites = await loadSites(join(projectRoot, 'sites.json'));
   const brandFiltered = filterSitesByNames(allSites, brands);
   const pageFiltered = filterSitesByPages(brandFiltered, pageFilters);
-  const langFiltered = filterSitesByLanguages(pageFiltered, langFilters);
-  const sites = filterSitesByTerritories(langFiltered, territoryFilters);
+  const sites = filterSitesByLanguages(pageFiltered, langFilters);
   const presets = filterPresets(PRESETS, presetFlags);
   if (sites.length === 0) {
     throw new Error('No entries remain after filters. Check your brand and --page values against sites.json.');
@@ -250,54 +310,124 @@ async function main() {
   if (langFilters.size) {
     console.log(`Lang filter:    ${[...langFilters].join(', ')}`);
   }
-  if (territoryFilters.size) {
-    console.log(`Territory filter: ${[...territoryFilters].join(', ')}`);
-  }
   if (presetFlags.size) {
     console.log(`Preset filter:  ${presets.map((p) => p.name).join(', ')}`);
   }
   console.log();
 
   const chromePath = await resolveChromePath();
-  if (chromePath) console.log(`Using Chromium at: ${chromePath}`);
+  if (chromePath) console.log(`Using Chrome at: ${chromePath} (${HEADLESS ? 'headless' : 'headed, same as DevTools'}) — single shared browser`);
   console.log(`Delay between audits: ${DELAY_BETWEEN_AUDITS_MS}ms  ·  retries per audit: ${RETRY_ATTEMPTS}\n`);
 
-  const total = sites.length * presets.length;
+  const total = sites.reduce((sum, s) => sum + (s.urls ? s.urls.length : 1), 0) * presets.length;
   const summary = { runId, startedAt: new Date().toISOString(), sites: [] };
   let done = 0;
   const failures = [];
 
-  for (const site of sites) {
-    const siteRow = {
-      name: site.name,
-      territory: site.territory ?? null,
-      language: site.language,
-      page: site.page,
-      url: site.url,
-      mobile: null,
-      desktop: null,
-    };
-    const territorySegment = site.territory ? `${site.territory}/` : '';
-    const territoryFilePart = site.territory ? `${sanitize(site.territory)}-` : '';
-    for (const preset of presets) {
-      done += 1;
-      const label = `[${done}/${total}] ${site.name}/${site.page}/${territorySegment}${site.language}/${preset.name}`;
-      const filename = `${sanitize(site.name)}-${sanitize(site.page)}-${territoryFilePart}${sanitize(site.language)}-${preset.name}.html`;
-      const outcome = await auditWithRetries({ site, preset, chromePath, label });
-      if (outcome.ok) {
-        const { report, ...metrics } = outcome.data;
-        await writeFile(join(runFolder, filename), report);
-        siteRow[preset.name] = { file: filename, ...metrics };
-      } else {
-        const errMsg = outcome.error?.message ?? 'unknown error';
-        failures.push({ site: site.name, page: site.page, territory: site.territory ?? null, language: site.language, preset: preset.name, error: errMsg });
-        siteRow[preset.name] = { file: null, error: errMsg };
-      }
-      if (done < total && DELAY_BETWEEN_AUDITS_MS > 0) {
-        await sleep(DELAY_BETWEEN_AUDITS_MS);
-      }
+  const avg = (arr) => Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
+
+  // Map brand+language -> PDP URL so cart & checkout can auto-add an item
+  const pdpByBrandLang = new Map();
+  for (const s of allSites) {
+    if (s.page.toLowerCase() === 'pdp') {
+      pdpByBrandLang.set(`${s.name.toLowerCase()}:${s.language.toLowerCase()}`, s.url);
     }
-    summary.sites.push(siteRow);
+  }
+  const cartReady = new Set();
+
+  const chrome = await launchChrome(chromePath);
+  const cleanup = () => { try { chrome.kill(); } catch {} };
+  process.on('SIGINT', () => { cleanup(); process.exit(130); });
+  process.on('SIGTERM', () => { cleanup(); process.exit(143); });
+
+  try {
+    for (const site of sites) {
+      const urls = site.urls ?? [site.url];
+      const isCartFlow = CART_PAGES.has(site.page.toLowerCase());
+      if (isCartFlow) {
+        const key = `${site.name.toLowerCase()}:${site.language.toLowerCase()}`;
+        if (!cartReady.has(key)) {
+          const pdpUrl = pdpByBrandLang.get(key);
+          if (pdpUrl) {
+            await ensureItemInCart({ port: chrome.port, pdpUrl });
+          }
+          cartReady.add(key);
+        }
+      }
+
+      const siteRow = {
+        name: site.name,
+        language: site.language,
+        page: site.page,
+        url: site.url,
+        ...(urls.length > 1 ? { urls } : {}),
+        mobile: null,
+        desktop: null,
+      };
+      for (const preset of presets) {
+        if (urls.length === 1) {
+          done += 1;
+          const label = `[${done}/${total}] ${site.name}/${site.page}/${site.language}/${preset.name}`;
+          const filename = `${sanitize(site.name)}-${sanitize(site.page)}-${sanitize(site.language)}-${preset.name}.html`;
+          const outcome = await auditWithMedian({ site, preset, port: chrome.port, label, disableStorageReset: isCartFlow });
+          if (outcome.ok) {
+            const { report, ...metrics } = outcome.data;
+            await writeFile(join(runFolder, filename), report);
+            siteRow[preset.name] = { file: filename, ...metrics };
+          } else {
+            const errMsg = outcome.error?.message ?? 'unknown error';
+            failures.push({ site: site.name, page: site.page, language: site.language, preset: preset.name, error: errMsg });
+            siteRow[preset.name] = { file: null, error: errMsg };
+          }
+          if (done < total && DELAY_BETWEEN_AUDITS_MS > 0) {
+            await sleep(DELAY_BETWEEN_AUDITS_MS);
+          }
+        } else {
+          const subReports = [];
+          for (let idx = 0; idx < urls.length; idx++) {
+            done += 1;
+            const u = urls[idx];
+            const label = `[${done}/${total}] ${site.name}/${site.page}#${idx + 1}/${site.language}/${preset.name}`;
+            const filename = `${sanitize(site.name)}-${sanitize(site.page)}-${idx + 1}-${sanitize(site.language)}-${preset.name}.html`;
+            const outcome = await auditWithMedian({ site: { ...site, url: u }, preset, port: chrome.port, label, disableStorageReset: isCartFlow });
+            if (outcome.ok) {
+              const { report, ...metrics } = outcome.data;
+              await writeFile(join(runFolder, filename), report);
+              subReports.push({ url: u, file: filename, ...metrics });
+            } else {
+              const errMsg = outcome.error?.message ?? 'unknown error';
+              failures.push({ site: site.name, page: `${site.page}#${idx + 1}`, language: site.language, preset: preset.name, error: errMsg });
+            }
+            if (done < total && DELAY_BETWEEN_AUDITS_MS > 0) {
+              await sleep(DELAY_BETWEEN_AUDITS_MS);
+            }
+          }
+          if (subReports.length > 0) {
+            const perf = avg(subReports.map((r) => r.perf));
+            const a11y = avg(subReports.map((r) => r.a11y));
+            const bestPractices = avg(subReports.map((r) => r.bestPractices));
+            const seo = avg(subReports.map((r) => r.seo));
+            console.log(`  ↳ average of ${subReports.length}/${urls.length} ${site.page} URLs (${preset.name}): perf ${perf}  a11y ${a11y}  bp ${bestPractices}  seo ${seo}`);
+            siteRow[preset.name] = {
+              file: subReports[0].file,
+              perf,
+              a11y,
+              bestPractices,
+              seo,
+              lcp: null,
+              cls: null,
+              tbt: null,
+              reports: subReports,
+            };
+          } else {
+            siteRow[preset.name] = { file: null, error: 'All URLs failed' };
+          }
+        }
+      }
+      summary.sites.push(siteRow);
+    }
+  } finally {
+    await chrome.kill();
   }
 
   summary.finishedAt = new Date().toISOString();
@@ -308,8 +438,7 @@ async function main() {
   if (failures.length) {
     console.log(`\n${failures.length} audit(s) failed:`);
     for (const f of failures) {
-      const territoryPart = f.territory ? `${f.territory}/` : '';
-      console.log(`  - ${f.site}/${f.page}/${territoryPart}${f.language}/${f.preset}: ${f.error}`);
+      console.log(`  - ${f.site}/${f.page}/${f.language}/${f.preset}: ${f.error}`);
     }
     process.exitCode = 2;
   }

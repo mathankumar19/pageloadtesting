@@ -11,22 +11,19 @@ import { readFile } from 'node:fs/promises';
  *       { "name": "max", "language": "ar", "page": "home", "url": "https://.../ar" }
  *     ]
  *
- *   Compact (top-level `languages`/`territories` + `sites` with `{lang}`/`{territory}` placeholders):
+ *   Compact (top-level `languages` + `sites` with `{lang}` placeholder in URL):
  *     {
- *       "languages":    ["en", "ar"],
- *       "territories":  ["ae", "sa"],
+ *       "languages": ["en", "ar"],
  *       "sites": [
- *         { "name": "max", "page": "home", "url": "https://.../{territory}/{lang}" }
+ *         { "name": "max", "page": "home", "url": "https://.../{lang}" }
  *       ]
  *     }
  *
  * Per-entry overrides in the compact shape:
- *   - `languages` / `territories`: arrays on the entry override the top-level defaults.
- *   - If a URL lacks `{lang}` and only one language applies, the URL is used as-is.
- *   - Same for `{territory}` — omit the placeholder if only one territory applies to the entry.
+ *   - `languages`: array on the entry overrides the top-level default.
+ *   - If URL has no `{lang}` placeholder and only one language applies, the URL is used as-is.
  *
- * Returns a flat array of concrete audit entries: `{ name, territory, language, page, url }`.
- * `territory` is `null` on entries that do not opt in to the territory axis.
+ * Returns a flat array of concrete audit entries: `{ name, language, page, url }`.
  */
 export async function loadSites(sitesJsonPath) {
   const raw = await readFile(sitesJsonPath, 'utf8');
@@ -39,7 +36,6 @@ export async function loadSites(sitesJsonPath) {
 
   let sitesData;
   let defaultLanguages = null;
-  let defaultTerritories = null;
   if (Array.isArray(parsed)) {
     sitesData = parsed;
   } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.sites)) {
@@ -49,12 +45,6 @@ export async function loadSites(sitesJsonPath) {
         throw new Error('sites.json top-level `languages` must be a non-empty array');
       }
       defaultLanguages = parsed.languages;
-    }
-    if (parsed.territories !== undefined) {
-      if (!Array.isArray(parsed.territories) || parsed.territories.length === 0) {
-        throw new Error('sites.json top-level `territories` must be a non-empty array');
-      }
-      defaultTerritories = parsed.territories;
     }
   } else {
     throw new Error('sites.json must be an array or an object with a `sites` array');
@@ -69,8 +59,11 @@ export async function loadSites(sitesJsonPath) {
     if (!entry || typeof entry !== 'object') {
       throw new Error(`sites entry ${i} must be an object`);
     }
-    if (!entry.name || !entry.page || !entry.url) {
-      throw new Error(`sites entry ${i} is missing name/page/url`);
+    const rawUrls = Array.isArray(entry.urls) && entry.urls.length > 0
+      ? entry.urls
+      : entry.url ? [entry.url] : null;
+    if (!entry.name || !entry.page || !rawUrls) {
+      throw new Error(`sites entry ${i} is missing name/page/url(s)`);
     }
 
     let languages;
@@ -87,52 +80,28 @@ export async function loadSites(sitesJsonPath) {
       );
     }
 
-    const hasLangPlaceholder = entry.url.includes('{lang}');
-    if (!hasLangPlaceholder && languages.length > 1) {
+    const hasPlaceholder = rawUrls.some((u) => u.includes('{lang}'));
+    if (!hasPlaceholder && languages.length > 1) {
       throw new Error(
         `sites entry ${i} (${entry.name}/${entry.page}) has multiple languages ` +
         `(${languages.join(', ')}) but URL has no {lang} placeholder`
       );
     }
 
-    let territories;
-    if (Array.isArray(entry.territories) && entry.territories.length > 0) {
-      territories = entry.territories;
-    } else if (entry.territory) {
-      territories = [entry.territory];
-    } else if (defaultTerritories) {
-      territories = defaultTerritories;
-    } else {
-      territories = [null];
+    if (entry.blockUrls !== undefined && (!Array.isArray(entry.blockUrls) || entry.blockUrls.some((p) => typeof p !== 'string'))) {
+      throw new Error(`sites entry ${i} (${entry.name}/${entry.page}) blockUrls must be an array of strings`);
     }
 
-    const hasTerritoryPlaceholder = entry.url.includes('{territory}');
-    if (!hasTerritoryPlaceholder && territories.length > 1) {
-      throw new Error(
-        `sites entry ${i} (${entry.name}/${entry.page}) has multiple territories ` +
-        `(${territories.join(', ')}) but URL has no {territory} placeholder`
-      );
-    }
-    if (hasTerritoryPlaceholder && territories.some((t) => t == null)) {
-      throw new Error(
-        `sites entry ${i} (${entry.name}/${entry.page}) has {territory} placeholder ` +
-        `but no territories were declared (set entry.territories or top-level territories)`
-      );
-    }
-
-    for (const territory of territories) {
-      for (const language of languages) {
-        let url = entry.url;
-        if (hasLangPlaceholder) url = url.replaceAll('{lang}', language);
-        if (hasTerritoryPlaceholder) url = url.replaceAll('{territory}', territory);
-        expanded.push({
-          name: entry.name,
-          territory: territory ?? null,
-          language,
-          page: entry.page,
-          url,
-        });
-      }
+    for (const language of languages) {
+      const resolvedUrls = rawUrls.map((u) => (u.includes('{lang}') ? u.replaceAll('{lang}', language) : u));
+      expanded.push({
+        name: entry.name,
+        language,
+        page: entry.page,
+        url: resolvedUrls[0],
+        ...(resolvedUrls.length > 1 ? { urls: resolvedUrls } : {}),
+        ...(entry.blockUrls ? { blockUrls: entry.blockUrls } : {}),
+      });
     }
   }
 
