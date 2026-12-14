@@ -1,6 +1,0 @@
-[build]
-  command = "echo 'Skipping build — publishing pre-built dist/ committed by the user'"
-  publish = "dist"
-
-[build.processing]
-  skip_processing = true
