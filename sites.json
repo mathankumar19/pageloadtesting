@@ -40,25 +40,34 @@
     { "name": "emax",        "page": "home",       "url": "https://uae.emaxme.com",                                                                                                                              "languages": ["en"] },
     { "name": "emax",        "page": "department", "url": "https://uae.emaxme.com/department/macbook",                                                                                                            "languages": ["en"] },
     { "name": "emax",        "page": "search",     "url": "https://uae.emaxme.com/search?q=iphone",                                                                                                               "languages": ["en"] },
-    { "name": "emax",        "page": "PDP",        "url": "https://uae.emaxme.com/buy-apple-iphone-17-pro-max-256gb-silver-5g-uae-version-p-01K4Y8G5226GEA0FFATTC80Q0F-Silver-256%20GB.html",                     "languages": ["en"] },
+    {
+      "name": "emax",
+      "page": "PDP",
+      "urls": [
+        "https://uae.emaxme.com/buy-apple-iphone-18-pro-max-256gb-black-uae-version-p-01M28DZJ6KF17Z118VCFZD0EQB-Black-256%20GB.html",
+        "https://uae.emaxme.com/buy-apple-airpodspro3/p/100000458545",
+        "https://uae.emaxme.com/buy-jbl-soundgear-round-frames-audio-glasses-onyx/p/100000455292"
+      ],
+      "languages": ["en"]
+    },
     { "name": "emax",        "page": "cart",       "url": "https://uae.emaxme.com/cart",                                                                                                                          "languages": ["en"] },
     { "name": "emax",        "page": "checkout",   "url": "https://uae.emaxme.com/quickCheckout",                                                                                                                 "languages": ["en"] },
-    { "name": "emax-local",        "page": "home",       "url": "http://local.emaxme.com:8002",                                                                                                                              "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
-    { "name": "emax-local",        "page": "department", "url": "http://local.emaxme.com:8002/department/macbook",                                                                                                            "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
-    { "name": "emax-local",        "page": "Category", "url": "http://local.emaxme.com:8002/shop-mobileaccessories",                                                                                                            "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
-    { "name": "emax-local",        "page": "search",     "url": "http://local.emaxme.com:8002/search?q=iphone",                                                                                                               "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
+    { "name": "emax-local",        "page": "home",       "url": "https://local.emaxme.com:8002",                                                                                                                              "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
+    { "name": "emax-local",        "page": "department", "url": "https://local.emaxme.com:8002/department/macbook",                                                                                                            "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
+    { "name": "emax-local",        "page": "Category", "url": "https://local.emaxme.com:8002/shop-mobileaccessories",                                                                                                            "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
+    { "name": "emax-local",        "page": "search",     "url": "https://local.emaxme.com:8002/search?q=iphone",                                                                                                               "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
     {
       "name": "emax-local",
       "page": "PDP",
       "urls": [
-        "http://local.emaxme.com:8002/buy-apple-iphone-17-pro-max-256gb-silver-5g-uae-version-p-01K4Y8G5226GEA0FFATTC80Q0F-Silver-256%20GB.html",
-        "http://local.emaxme.com:8002/buy-ps5-astro-bot-p-01J0T4BV0C7AAK1HB0G6PR0QGV.html",
-        "http://local.emaxme.com:8002/buy-apple-airpods-5-p-01M25KWSE3F6MC1W6MQDAS1T8G.html"
+        "https://local.emaxme.com:8002/buy-apple-iphone-17-pro-max-256gb-silver-5g-uae-version-p-01K4Y8G5226GEA0FFATTC80Q0F-Silver-256%20GB.html",
+        "https://local.emaxme.com:8002/buy-ps5-astro-bot-p-01J0T4BV0C7AAK1HB0G6PR0QGV.html",
+        "https://local.emaxme.com:8002/buy-apple-airpods-5-p-01M25KWSE3F6MC1W6MQDAS1T8G.html"
       ],
       "languages": ["en"],
       "blockUrls": ["*bloomreach*", "*app.link*"]
     },
-    { "name": "emax-local",        "page": "cart",       "url": "http://local.emaxme.com:8002/cart",                                                                                                                          "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
-    { "name": "emax-local",        "page": "checkout",   "url": "http://local.emaxme.com:8002/quickCheckout",                                                                                                                 "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] }
+    { "name": "emax-local",        "page": "cart",       "url": "https://local.emaxme.com:8002/cart",                                                                                                                          "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] },
+    { "name": "emax-local",        "page": "checkout",   "url": "https://local.emaxme.com:8002/quickCheckout",                                                                                                                 "languages": ["en"], "blockUrls": ["*bloomreach*", "*app.link*"] }
   ]
 }
